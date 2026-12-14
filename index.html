@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>頻域控制分析 Bode–Nyquist Lab</title>
+<style>
+:root{--bg:#0d1017;--panel:#161b26;--panel2:#1c2434;--line:#2b3648;--txt:#e6edf3;--mut:#9aa7b8;--acc:#3fb6a8;--acc2:#f0883e;--bad:#f85149;--good:#3fb950;--warn:#d29922}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;line-height:1.55}
+header{padding:20px 16px 8px;max-width:1180px;margin:auto}
+h1{font-size:1.55rem}h1 .en{color:var(--acc);font-size:1rem;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);font-size:.92rem;margin-top:6px;max-width:74ch}
+main{max-width:1180px;margin:auto;padding:12px 16px 24px;display:grid;gap:14px}
+@media(min-width:900px){main{grid-template-columns:320px 1fr}.wide{grid-column:1/-1}.duo{display:grid;grid-template-columns:1fr 1fr;gap:14px}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{font-size:1rem;margin-bottom:10px;color:var(--acc)}
+label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 2px}
+label b{color:var(--txt);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+select,input[type=text]{width:100%;padding:9px;border-radius:9px;background:var(--panel2);color:var(--txt);border:1px solid var(--line);font-size:.95rem}
+input[type=text]{font-family:ui-monospace,Menlo,monospace;font-size:.88rem}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+button{flex:1;min-width:80px;padding:10px 8px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--txt);font-size:.92rem;cursor:pointer}
+button.primary{background:var(--acc);color:#04211d;font-weight:700;border-color:var(--acc)}
+canvas{width:100%;height:auto;display:block;background:#090d13;border:1px solid var(--line);border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(126px,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat .k{font-size:.74rem;color:var(--mut)}.stat .v{font-size:1.05rem;font-weight:700;font-variant-numeric:tabular-nums}
+.v.good{color:var(--good)}.v.bad{color:var(--bad)}.v.warn{color:var(--warn)}
+.note{font-size:.83rem;color:var(--mut);margin-top:8px}
+.tag{display:inline-block;font-size:.72rem;border:1px solid var(--warn);color:var(--warn);border-radius:99px;padding:0 8px;margin-left:6px;vertical-align:2px}
+footer{max-width:1180px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:.8rem}
+code{color:var(--acc2);font-family:ui-monospace,Menlo,monospace;font-size:.86em}
+.err{color:var(--bad);font-size:.83rem;min-height:1.2em}
+</style>
+</head>
+<body>
+<header>
+<h1>頻域控制分析<span class="en">BODE–NYQUIST LAB</span></h1>
+<p class="sub">傳遞函數 <code>G(s)=K·N(s)/D(s)·e<sup>−T<sub>d</sub>s</sup></code> 的 Bode 圖、Nyquist 圖與根軌跡即時聯動：調整增益 K 與延遲，觀察增益／相位裕度、Nyquist 包圍數與閉迴路極點如何一起跨越穩定邊界。<span class="tag">教學模型</span></p>
+</header>
+<main>
+<section class="card">
+<h2>控制</h2>
+<label for="selPreset">範例系統 Preset（範例）</label>
+<select id="selPreset">
+<option value="tripleLag">三階滯後 1/(s+1)³（臨界 K=8）</option>
+<option value="lag1">一階滯後 1/(s+1)</option>
+<option value="lag2">二階振盪 25/(s²+2s+25)，ζ=0.2</option>
+<option value="servo">伺服（型別 1）1/[s(s+1)]</option>
+<option value="lead">超前補償 (0.5s+1)/(0.1s+1)</option>
+<option value="nonmin">非最小相位 (2−s)/(s+1)²</option>
+<option value="unstable">開迴路不穩定 1/(s−1)</option>
+</select>
+<label for="inpNum">分子係數 N(s)（高次→低次，逗號分隔）</label>
+<input type="text" id="inpNum" value="1">
+<label for="inpDen">分母係數 D(s)</label>
+<input type="text" id="inpDen" value="1, 3, 3, 1">
+<div class="err" id="errMsg"></div>
+<button id="btnApply" class="primary" style="width:100%">套用係數</button>
+<label>增益 K（對數）<b id="vK"></b></label>
+<input type="range" id="rngK" min="-2" max="2" step="0.01" value="0.6">
+<label>時間延遲 T<sub>d</sub> <b id="vDelay"></b></label>
+<input type="range" id="rngDelay" min="0" max="2" step="0.01" value="0">
+<div class="btnrow">
+<button id="btnCritK">跳到臨界增益</button>
+<button id="btnReset">重置</button>
+</div>
+<p class="note">試試：三階滯後把 K 推過 8——相位裕度轉負、Nyquist 開始包圍 −1、根軌跡兩支穿入右半平面，三個判準同時翻盤。再試著只加延遲：幅值不變、相位被吃掉，裕度照樣消失。</p>
+</section>
+
+<section class="card">
+<h2>Bode 圖（幅值 dB / 相位 °，對數頻率）</h2>
+<canvas id="cvBode" width="720" height="520"></canvas>
+<div class="stats">
+<div class="stat"><div class="k">增益裕度 GM</div><div class="v" id="stGM">–</div></div>
+<div class="stat"><div class="k">相位裕度 PM</div><div class="v" id="stPM">–</div></div>
+<div class="stat"><div class="k">增益交越 ω<sub>gc</sub></div><div class="v" id="stWgc">–</div></div>
+<div class="stat"><div class="k">相位交越 ω<sub>pc</sub></div><div class="v" id="stWpc">–</div></div>
+<div class="stat"><div class="k">開迴路 RHP 極點 P</div><div class="v" id="stP">–</div></div>
+<div class="stat"><div class="k">Nyquist 包圍 N（順時針）</div><div class="v" id="stN">–</div></div>
+<div class="stat"><div class="k">閉迴路 RHP 極點 Z=N+P</div><div class="v" id="stZ">–</div></div>
+<div class="stat"><div class="k">判定（單位負回授）</div><div class="v" id="stVerdict">–</div></div>
+</div>
+</section>
+
+<div class="duo wide">
+<section class="card">
+<h2>Nyquist 圖</h2>
+<canvas id="cvNyq" width="560" height="520"></canvas>
+<p class="note">紅十字為臨界點 −1，淡圈為單位圓。包圍數 N 以曲線對 −1 的繞行角數值積分求得（順時針為正）；含虛軸極點（積分器）時包圍數依凹口取法而定，本頁數值為教學示意，請配合裕度判讀。</p>
+</section>
+<section class="card">
+<h2>根軌跡（K 由小到大，忽略延遲）</h2>
+<canvas id="cvRL" width="560" height="520"></canvas>
+<p class="note">× 為開迴路極點、○ 為零點；彩色軌跡為 K 掃描下閉迴路極點（Durand–Kerner 求根），白點為目前 K。延遲為無理函數，不在根軌跡內——已標示忽略。</p>
+</section>
+</div>
+
+<section class="card wide">
+<h2>模型說明</h2>
+<p class="note"><b>頻率響應：</b>直接以複數 Horner 法計算 <code>G(jω)</code>（含 <code>e<sup>−jωT<sub>d</sub></sup></code>），相位做 unwrap 連續化。<b>裕度：</b>在對數頻率網格上找 <code>|G|=1</code> 與 <code>Im G=0, Re G&lt;0</code> 的符號變化，再以二分法精修交越頻率；多交越時取最保守（最小）裕度。<b>穩定判準：</b>開迴路 RHP 極點數 P 以 Routh–Hurwitz 表求得；Nyquist 包圍數 N 以繞行角積分求得；<code>Z=N+P</code> 為閉迴路 RHP 極點數（延遲存在時 Z 僅供參考，嚴格判準應看 Nyquist 曲線本身）。<b>根軌跡：</b>對每個 K 解 <code>D(s)+K·N(s)=0</code>（Durand–Kerner 迭代）。本頁為線性時不變教學模型，範例係數為範例數據，不構成控制系統設計或安全建議。</p>
+</section>
+</main>
+<footer>
+<p><b>免責聲明 Disclaimer：</b>本網站為非營利教育用途之教學模型與示意模擬，頻域分析與穩定判準計算為簡化近似，不構成控制工程設計、安全或投資建議；實務應用請諮詢專業工程人員並完成完整驗證。</p>
+</footer>
+<script>
+"use strict";
+/* ============ core math (pure, testable) ============ */
+const cAdd=(a,b)=>({re:a.re+b.re,im:a.im+b.im});
+const cMul=(a,b)=>({re:a.re*b.re-a.im*b.im,im:a.re*b.im+a.im*b.re});
+const cDiv=(a,b)=>{const d=b.re*b.re+b.im*b.im;
+ return{re:(a.re*b.re+a.im*b.im)/d,im:(a.im*b.re-a.re*b.im)/d};};
+const cAbs=a=>Math.hypot(a.re,a.im);
+function parseCoeffs(str){
+ if(typeof str!=="string")return null;
+ const parts=str.split(/[,\s]+/).filter(s=>s.length);
+ if(!parts.length)return null;
+ const out=parts.map(Number);
+ return out.every(v=>Number.isFinite(v))?out:null;
+}
+function trimLeadingZeros(c){let i=0;while(i<c.length-1&&c[i]===0)i++;return c.slice(i);}
+function evalPoly(coeffs,s){ /* Horner, coeffs descending */
+ let acc={re:0,im:0};
+ for(const c of coeffs)acc=cAdd(cMul(acc,s),{re:c,im:0});
+ return acc;
+}
+function evalTF(num,den,omega,K,delay){
+ K=K==null?1:K;delay=delay||0;
+ const s={re:0,im:omega};
+ let g=cDiv(evalPoly(num,s),evalPoly(den,s));
+ g={re:g.re*K,im:g.im*K};
+ if(delay){const a=-omega*delay,c=Math.cos(a),sn=Math.sin(a);
+  g={re:g.re*c-g.im*sn,im:g.re*sn+g.im*c};}
+ return g;
+}
+function freqResponse(num,den,opts){
+ opts=opts||{};const K=opts.K==null?1:opts.K,delay=opts.delay||0,
+  wMin=opts.wMin||1e-3,wMax=opts.wMax||1e3,n=opts.n||400,out=[];
+ let prevPhase=null,offset=0;
+ for(let i=0;i<n;i++){
+  const w=wMin*Math.pow(wMax/wMin,n===1?0:i/(n-1));
+  const g=evalTF(num,den,w,K,delay);
+  let ph=Math.atan2(g.im,g.re)*180/Math.PI;
+  if(prevPhase!=null){
+   while(ph+offset-prevPhase>180)offset-=360;
+   while(ph+offset-prevPhase<-180)offset+=360;
+  }
+  ph+=offset;prevPhase=ph;
+  out.push({w,re:g.re,im:g.im,mag:cAbs(g),
+   magDb:20*Math.log10(Math.max(1e-300,cAbs(g))),phaseDeg:ph});
+ }
+ return out;
+}
+function bisectLogW(f,wLo,wHi){ /* f(w) sign change bracket, bisect in log w */
+ let lo=Math.log(wLo),hi=Math.log(wHi),flo=f(wLo);
+ for(let i=0;i<80;i++){const mid=(lo+hi)/2,w=Math.exp(mid),fm=f(w);
+  if(flo*fm<=0)hi=mid;else{lo=mid;flo=fm;}}
+ return Math.exp((lo+hi)/2);
+}
+/* Gain/phase margins. Multiple crossovers: report all, headline = smallest. */
+function margins(num,den,opts){
+ opts=opts||{};const K=opts.K==null?1:opts.K,delay=opts.delay||0;
+ const resp=freqResponse(num,den,{K,delay,wMin:1e-4,wMax:1e4,n:3000});
+ const gainX=[],phaseX=[];
+ for(let i=1;i<resp.length;i++){
+  const a=resp[i-1],b=resp[i];
+  if((a.magDb>0)!==(b.magDb>0)){
+   const w=bisectLogW(x=>20*Math.log10(Math.max(1e-300,cAbs(evalTF(num,den,x,K,delay)))),a.w,b.w);
+   const g=evalTF(num,den,w,K,delay);
+   let ph=Math.atan2(g.im,g.re)*180/Math.PI;
+   const ref=(a.phaseDeg+b.phaseDeg)/2;
+   while(ph-ref>180)ph-=360;while(ph-ref<-180)ph+=360;
+   gainX.push({w,phaseDeg:ph,pm:180+ph});
+  }
+  if((a.im>0)!==(b.im>0)&&a.im!==0){
+   const w=bisectLogW(x=>evalTF(num,den,x,K,delay).im,a.w,b.w);
+   const g=evalTF(num,den,w,K,delay);
+   if(g.re<0)phaseX.push({w,mag:cAbs(g),gmDb:-20*Math.log10(Math.max(1e-300,cAbs(g)))});
+  }
+ }
+ /* dedupe near-identical crossovers */
+ const dedupe=(arr,key)=>arr.filter((v,i)=>i===0||Math.abs(Math.log(v.w/arr[i-1].w))>1e-3);
+ const gx=dedupe(gainX),px=dedupe(phaseX);
+ return{gainCrossovers:gx,phaseCrossovers:px,
+  pm:gx.length?Math.min(...gx.map(v=>v.pm)):Infinity,
+  wgc:gx.length?gx.reduce((m,v)=>v.pm<m.pm?v:m,gx[0]).w:null,
+  gmDb:px.length?Math.min(...px.map(v=>v.gmDb)):Infinity,
+  wpc:px.length?px.reduce((m,v)=>v.gmDb<m.gmDb?v:m,px[0]).w:null};
+}
+/* Routh-Hurwitz: number of RHP roots of polynomial (descending coeffs). */
+function routhRHP(coeffsIn){
+ let c=trimLeadingZeros(coeffsIn.slice());
+ if(c.length<=1)return 0;
+ if(c[0]<0)c=c.map(v=>-v);
+ const n=c.length-1,cols=Math.ceil(c.length/2);
+ let rows=[[],[]];
+ for(let i=0;i<cols;i++){rows[0].push(c[2*i]||0);rows[1].push(c[2*i+1]||0);}
+ const EPS=1e-10;
+ for(let r=2;r<=n;r++){
+  let prev=rows[r-1],prev2=rows[r-2];
+  if(prev.every(v=>Math.abs(v)<EPS)){ /* zero row: auxiliary polynomial derivative */
+   const deg=n-(r-2);
+   prev=prev2.map((v,i)=>v*(deg-2*i));
+   rows[r-1]=prev;
+  }
+  if(Math.abs(prev[0])<EPS)prev[0]=EPS;
+  const row=[];
+  for(let i=0;i<cols-1;i++)
+   row.push((prev[0]*(prev2[i+1]||0)-prev2[0]*(prev[i+1]||0))/prev[0]);
+  row.push(0);rows.push(row);
+ }
+ let changes=0,prevSign=0;
+ for(const row of rows){
+  let v=row[0];if(Math.abs(v)<EPS)v=EPS;
+  const s=Math.sign(v);
+  if(prevSign&&s!==prevSign)changes++;
+  prevSign=s;
+ }
+ return changes;
+}
+/* Durand-Kerner polynomial roots (complex). Coeffs descending. */
+function polyRoots(coeffsIn){
+ const c=trimLeadingZeros(coeffsIn.slice());
+ const deg=c.length-1;
+ if(deg<=0)return[];
+ if(deg===1)return[{re:-c[1]/c[0],im:0}];
+ const a=c.map(v=>v/c[0]); /* monic */
+ const radius=1+Math.max(...a.slice(1).map(Math.abs));
+ let roots=Array.from({length:deg},(_,i)=>{
+  const ang=2*Math.PI*i/deg+0.4;
+  return{re:radius*Math.cos(ang),im:radius*Math.sin(ang)};});
+ for(let iter=0;iter<500;iter++){
+  let maxDelta=0;
+  /* sequential (Gauss-Seidel) updates converge markedly better than
+     simultaneous ones, especially for repeated roots */
+  for(let i=0;i<deg;i++){
+   const r=roots[i],p=evalPoly(a,r);
+   let denom={re:1,im:0};
+   for(let j=0;j<deg;j++){if(j===i)continue;
+    denom=cMul(denom,{re:r.re-roots[j].re,im:r.im-roots[j].im});}
+   if(cAbs(denom)<1e-300)continue;
+   const delta=cDiv(p,denom);
+   maxDelta=Math.max(maxDelta,cAbs(delta));
+   roots[i]={re:r.re-delta.re,im:r.im-delta.im};
+  }
+  if(maxDelta<1e-13)break;
+ }
+ return roots;
+}
+function charPoly(num,den,K){
+ const n=Math.max(num.length,den.length),out=new Array(n).fill(0);
+ den.forEach((v,i)=>out[n-den.length+i]+=v);
+ num.forEach((v,i)=>out[n-num.length+i]+=K*v);
+ return out;
+}
+function rootLocus(num,den,Ks){
+ return Ks.map(K=>({K,roots:polyRoots(charPoly(num,den,K))}));
+}
+/* Nyquist winding about -1: clockwise encirclements N (so Z = N + P).
+   Numerical angle accumulation along w: -inf -> +inf. */
+function nyquistWinding(num,den,K,delay){
+ K=K==null?1:K;delay=delay||0;
+ const N=2000,wMin=1e-5,wMax=1e5,pts=[];
+ const posW=[];
+ for(let i=0;i<N;i++)posW.push(wMin*Math.pow(wMax/wMin,i/(N-1)));
+ const seq=posW.slice().reverse().map(w=>-w).concat(posW);
+ for(const w of seq){const g=evalTF(num,den,w,K,delay);
+  pts.push({re:g.re+1,im:g.im});} /* shift: winding about origin */
+ let total=0;
+ for(let i=1;i<=pts.length;i++){
+  const a=pts[i-1],b=pts[i%pts.length];
+  if(cAbs(a)<1e-12||cAbs(b)<1e-12)continue;
+  total+=Math.atan2(a.re*b.im-a.im*b.re,a.re*b.re+a.im*b.im);
+ }
+ const ccw=total/(2*Math.PI);
+ return{clockwise:Math.round(-ccw),ccwRaw:ccw};
+}
+function stability(num,den,K,delay){
+ const P=routhRHP(den);
+ const nyq=nyquistWinding(num,den,K,delay);
+ const Z=nyq.clockwise+P;
+ const m=margins(num,den,{K,delay});
+ return{P,N:nyq.clockwise,Z,stable:Z===0,margins:m};
+}
+const PRESETS={
+ tripleLag:{num:[1],den:[1,3,3,1],K:4},
+ lag1:{num:[1],den:[1,1],K:2},
+ lag2:{num:[25],den:[1,2,25],K:1},
+ servo:{num:[1],den:[1,1,0],K:1},
+ lead:{num:[0.5,1],den:[0.1,1],K:1},
+ nonmin:{num:[-1,2],den:[1,2,1],K:1},
+ unstable:{num:[1],den:[1,-1],K:2}
+};
+
+/* ============ UI ============ */
+const $=id=>document.getElementById(id);
+const state={num:[1],den:[1,3,3,1],K:4,delay:0};
+function fmt(v,unit){return Number.isFinite(v)?v.toFixed(2)+(unit||""):"∞";}
+function readControls(){
+ state.K=Math.pow(10,parseFloat($("rngK").value));
+ state.delay=parseFloat($("rngDelay").value);
+ $("vK").textContent=state.K<0.1?state.K.toFixed(3):state.K.toFixed(2);
+ $("vDelay").textContent=state.delay.toFixed(2)+" s";
+}
+function ctx2d(id){const c=$(id);if(!c||!c.getContext)return null;
+ try{return c.getContext("2d");}catch(e){return null;}}
+function draw(){
+ readControls();
+ const{num,den,K,delay}=state;
+ const st=stability(num,den,K,delay),m=st.margins;
+ const setStat=(id,txt,cls)=>{const e=$(id);e.textContent=txt;e.className="v "+(cls||"");};
+ setStat("stGM",fmt(m.gmDb," dB"),m.gmDb>6?"good":m.gmDb>0?"warn":"bad");
+ setStat("stPM",fmt(m.pm,"°"),m.pm>45?"good":m.pm>0?"warn":"bad");
+ setStat("stWgc",m.wgc?m.wgc.toFixed(3)+" rad/s":"無交越");
+ setStat("stWpc",m.wpc?m.wpc.toFixed(3)+" rad/s":"無交越");
+ setStat("stP",String(st.P));
+ setStat("stN",String(st.N));
+ setStat("stZ",String(st.Z),st.Z===0?"good":"bad");
+ setStat("stVerdict",st.stable?"穩定":"不穩定",st.stable?"good":"bad");
+ drawBode(m);drawNyq();drawRL();
+}
+function drawBode(m){
+ const ctx=ctx2d("cvBode");if(!ctx)return;
+ const W=720,H=520,x0=58,x1=W-18;
+ const resp=freqResponse(state.num,state.den,{K:state.K,delay:state.delay,wMin:1e-2,wMax:1e2,n:500});
+ const X=w=>x0+(Math.log10(w)+2)/4*(x1-x0);
+ ctx.clearRect(0,0,W,H);
+ const panels=[{y0:26,y1:236,key:"magDb",label:"|G| dB",ref:0},
+               {y0:286,y1:486,key:"phaseDeg",label:"∠G °",ref:-180}];
+ for(const p of panels){
+  let lo=Math.min(...resp.map(r=>r[p.key])),hi=Math.max(...resp.map(r=>r[p.key]));
+  lo=Math.min(lo,p.ref-5);hi=Math.max(hi,p.ref+5);
+  const pad=(hi-lo)*0.08+1;lo-=pad;hi+=pad;
+  const Y=v=>p.y1-(v-lo)/(hi-lo)*(p.y1-p.y0);
+  ctx.strokeStyle="#222b3a";ctx.fillStyle="#9aa7b8";ctx.font="11px system-ui";ctx.lineWidth=1;
+  for(let d=-2;d<=2;d++){ctx.beginPath();ctx.moveTo(X(Math.pow(10,d)),p.y0);
+   ctx.lineTo(X(Math.pow(10,d)),p.y1);ctx.stroke();
+   if(p.key==="phaseDeg")ctx.fillText("1e"+d,X(Math.pow(10,d))-8,H-14);}
+  for(let s=0;s<=4;s++){const v=lo+(hi-lo)*s/4;
+   ctx.beginPath();ctx.moveTo(x0,Y(v));ctx.lineTo(x1,Y(v));ctx.stroke();
+   ctx.fillText(v.toFixed(0),14,Y(v)+4);}
+  ctx.strokeStyle="#f85149";ctx.setLineDash([5,5]);ctx.beginPath();
+  ctx.moveTo(x0,Y(p.ref));ctx.lineTo(x1,Y(p.ref));ctx.stroke();ctx.setLineDash([]);
+  ctx.strokeStyle=p.key==="magDb"?"#3fb6a8":"#f0883e";ctx.lineWidth=2.5;ctx.beginPath();
+  resp.forEach((r,i)=>{const px=X(r.w),py=Y(Math.max(lo,Math.min(hi,r[p.key])));
+   i?ctx.lineTo(px,py):ctx.moveTo(px,py);});
+  ctx.stroke();
+  ctx.fillStyle="#e6edf3";ctx.font="bold 12px system-ui";ctx.fillText(p.label,x0+4,p.y0+14);
+  p.Y=Y;p.lo=lo;p.hi=hi;
+ }
+ /* crossover markers */
+ ctx.fillStyle="#f85149";
+ if(m.wgc&&m.wgc>=1e-2&&m.wgc<=1e2){
+  ctx.beginPath();ctx.arc(X(m.wgc),panels[0].Y(0),5,0,7);ctx.fill();
+  const ph=m.gainCrossovers.reduce((a,v)=>v.pm<m.pm+1e-9?v:a,m.gainCrossovers[0]).phaseDeg;
+  ctx.beginPath();ctx.arc(X(m.wgc),panels[1].Y(Math.max(panels[1].lo,Math.min(panels[1].hi,ph))),5,0,7);ctx.fill();
+ }
+ if(m.wpc&&m.wpc>=1e-2&&m.wpc<=1e2){
+  ctx.beginPath();ctx.arc(X(m.wpc),panels[1].Y(-180),5,0,7);ctx.fill();
+ }
+}
+function drawNyq(){
+ const ctx=ctx2d("cvNyq");if(!ctx)return;
+ const W=560,H=520,cx=W/2,cy=H/2;
+ const resp=freqResponse(state.num,state.den,{K:state.K,delay:state.delay,wMin:1e-3,wMax:1e3,n:900});
+ const mags=resp.map(r=>r.mag).sort((a,b)=>a-b);
+ const scaleVal=Math.min(12,Math.max(2.2,mags[Math.floor(mags.length*0.92)]*1.15));
+ const sc=(W/2-26)/scaleVal;
+ const X=v=>cx+v*sc,Y=v=>cy-v*sc;
+ ctx.clearRect(0,0,W,H);
+ ctx.strokeStyle="#222b3a";ctx.lineWidth=1;
+ ctx.beginPath();ctx.moveTo(8,cy);ctx.lineTo(W-8,cy);ctx.moveTo(cx,8);ctx.lineTo(cx,H-8);ctx.stroke();
+ ctx.strokeStyle="rgba(154,167,184,.35)";
+ ctx.beginPath();ctx.arc(cx,cy,sc,0,7);ctx.stroke(); /* unit circle */
+ ctx.fillStyle="#9aa7b8";ctx.font="11px system-ui";
+ ctx.fillText("Re",W-30,cy-6);ctx.fillText("Im",cx+6,18);
+ ctx.fillText("±"+scaleVal.toFixed(1),10,H-10);
+ /* negative-frequency mirror then positive */
+ const path=pts=>{ctx.beginPath();pts.forEach((r,i)=>{
+   const px=X(r.re),py=Y(r.im);i?ctx.lineTo(px,py):ctx.moveTo(px,py);});ctx.stroke();};
+ ctx.strokeStyle="rgba(240,136,62,.55)";ctx.lineWidth=2;
+ path(resp.slice().reverse().map(r=>({re:r.re,im:-r.im})));
+ ctx.strokeStyle="#3fb6a8";ctx.lineWidth=2.5;path(resp);
+ /* -1 point */
+ ctx.strokeStyle="#f85149";ctx.lineWidth=3;
+ ctx.beginPath();ctx.moveTo(X(-1)-10,cy);ctx.lineTo(X(-1)+10,cy);
+ ctx.moveTo(X(-1),cy-10);ctx.lineTo(X(-1),cy+10);ctx.stroke();
+ ctx.fillStyle="#f85149";ctx.font="bold 13px system-ui";ctx.fillText("−1",X(-1)-8,cy-14);
+ /* start/end dots */
+ ctx.fillStyle="#e6edf3";
+ const r0=resp[0];ctx.beginPath();ctx.arc(X(r0.re),Y(r0.im),4,0,7);ctx.fill();
+ ctx.font="11px system-ui";ctx.fillText("ω→0",X(r0.re)+7,Y(r0.im));
+}
+function drawRL(){
+ const ctx=ctx2d("cvRL");if(!ctx)return;
+ const W=560,H=520;
+ const Ks=[];for(let i=0;i<=110;i++)Ks.push(Math.pow(10,-2+4.5*i/110));
+ const locus=rootLocus(state.num,state.den,Ks);
+ const poles=polyRoots(state.den),zeros=polyRoots(state.num);
+ const cur=polyRoots(charPoly(state.num,state.den,state.K));
+ let ext=3;
+ for(const p of poles.concat(zeros,cur))ext=Math.max(ext,Math.abs(p.re)*1.25,Math.abs(p.im)*1.25);
+ ext=Math.min(ext,14);
+ const cx=W/2,cy=H/2,sc=(W/2-24)/ext;
+ const X=v=>cx+v*sc,Y=v=>cy-v*sc;
+ ctx.clearRect(0,0,W,H);
+ ctx.fillStyle="rgba(248,81,73,.06)";ctx.fillRect(cx,8,W/2-8,H-16); /* RHP */
+ ctx.strokeStyle="#222b3a";ctx.lineWidth=1;
+ for(let g=-Math.floor(ext);g<=ext;g++){ctx.beginPath();ctx.moveTo(X(g),8);ctx.lineTo(X(g),H-8);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(8,Y(g));ctx.lineTo(W-8,Y(g));ctx.stroke();}
+ ctx.strokeStyle="#3d4759";ctx.lineWidth=1.5;
+ ctx.beginPath();ctx.moveTo(8,cy);ctx.lineTo(W-8,cy);ctx.moveTo(cx,8);ctx.lineTo(cx,H-8);ctx.stroke();
+ ctx.fillStyle="#9aa7b8";ctx.font="11px system-ui";
+ ctx.fillText("Re →（右半平面淡紅）",W-150,cy-6);ctx.fillText("Im",cx+6,18);
+ locus.forEach((pt,i)=>{
+  const hue=190-190*i/(locus.length-1);
+  ctx.fillStyle="hsl("+hue+",80%,62%)";
+  for(const r of pt.roots){if(Math.abs(r.re)>ext||Math.abs(r.im)>ext)continue;
+   ctx.beginPath();ctx.arc(X(r.re),Y(r.im),2.4,0,7);ctx.fill();}
+ });
+ ctx.strokeStyle="#f85149";ctx.lineWidth=2.5;
+ for(const p of poles){ctx.beginPath();
+  ctx.moveTo(X(p.re)-7,Y(p.im)-7);ctx.lineTo(X(p.re)+7,Y(p.im)+7);
+  ctx.moveTo(X(p.re)-7,Y(p.im)+7);ctx.lineTo(X(p.re)+7,Y(p.im)-7);ctx.stroke();}
+ ctx.strokeStyle="#3fb950";ctx.lineWidth=2.5;
+ for(const z of zeros){ctx.beginPath();ctx.arc(X(z.re),Y(z.im),7,0,7);ctx.stroke();}
+ ctx.fillStyle="#ffffff";
+ for(const r of cur){ctx.beginPath();ctx.arc(X(r.re),Y(r.im),4.5,0,7);ctx.fill();
+  ctx.strokeStyle="#0d1017";ctx.lineWidth=1.5;ctx.stroke();}
+}
+function applyPreset(key){
+ const p=PRESETS[key];if(!p)return;
+ state.num=p.num.slice();state.den=p.den.slice();
+ $("inpNum").value=p.num.join(", ");$("inpDen").value=p.den.join(", ");
+ $("rngK").value=Math.log10(p.K);$("rngDelay").value=0;$("errMsg").textContent="";
+ draw();
+}
+function bind(){
+ $("selPreset").addEventListener("change",()=>applyPreset($("selPreset").value));
+ $("btnApply").addEventListener("click",()=>{
+  const num=parseCoeffs($("inpNum").value),den=parseCoeffs($("inpDen").value);
+  if(!num||!den||trimLeadingZeros(den).length<1||den.every(v=>v===0)){
+   $("errMsg").textContent="係數格式錯誤：請輸入以逗號分隔的數字，分母不可全為 0。";return;}
+  if(den.length>7||num.length>7){$("errMsg").textContent="階數上限 6（教學模型）。";return;}
+  $("errMsg").textContent="";state.num=num;state.den=den;draw();
+ });
+ ["rngK","rngDelay"].forEach(id=>$(id).addEventListener("input",draw));
+ $("btnCritK").addEventListener("click",()=>{
+  /* critical K: phase crossover of K=1 system gives Kcrit = 1/|G(jwpc)| */
+  const m=margins(state.num,state.den,{K:1,delay:state.delay});
+  if(m.wpc){const g=evalTF(state.num,state.den,m.wpc,1,state.delay);
+   const kcrit=1/cAbs(g);
+   $("rngK").value=Math.max(-2,Math.min(2,Math.log10(kcrit)));}
+  else $("errMsg").textContent="此系統無相位交越（增益裕度無限大），沒有有限臨界增益。";
+  draw();
+ });
+ $("btnReset").addEventListener("click",()=>applyPreset($("selPreset").value));
+}
+bind();applyPreset("tripleLag");
+window.__app={parseCoeffs,evalPoly,evalTF,freqResponse,margins,routhRHP,
+ polyRoots,charPoly,rootLocus,nyquistWinding,stability,PRESETS,state,draw,applyPreset};
+</script>
+</body>
+</html>
